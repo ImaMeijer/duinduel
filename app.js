@@ -3,7 +3,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 'v1';
+  const VERSION = 'v2';
   const R = window.ROUTE;
   const Q = window.QUIZ;
   const params = new URLSearchParams(location.search);
@@ -82,7 +82,7 @@
   // ---------- staat ----------
   function fresh() {
     return {
-      started: false, me: '', other: '', set: 'mock', code: '', sim: params.has('sim'),
+      started: false, me: '', other: '', set: Q.real ? 'real' : 'mock', code: '', sim: params.has('sim'),
       stop: 0, qi: 0, answers: {}, total: 0, streak: 0, live: null,
       opp: null, phase: 'heen', simAlong: 0
     };

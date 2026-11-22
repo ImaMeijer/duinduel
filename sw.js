@@ -1,5 +1,5 @@
 // Offline-schil voor Duinduel. Verhoog CACHE bij elke release.
-const CACHE = 'duinduel-v1';
+const CACHE = 'duinduel-v2';
 const TILES = 'duinduel-tiles';
 const SHELL = [
   './', 'index.html', 'app.css', 'app.js', 'route.js', 'questions.js', 'manifest.json', 'icon.svg', 'icon-180.png', 'icon-512.png',
