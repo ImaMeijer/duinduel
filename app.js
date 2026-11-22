@@ -3,7 +3,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 'v2';
+  const VERSION = 'v3';
   const R = window.ROUTE;
   const Q = window.QUIZ;
   const params = new URLSearchParams(location.search);
@@ -334,6 +334,7 @@
       <div class="err" id="f-err"></div>
       <div class="spacer"></div>
       <button class="btn primary" data-act="begin">${S.started ? 'Verder spelen' : 'Start de wandeling'}</button>
+      <p class="hint" style="text-align:center">Duinduel ${VERSION}</p>
     `);
     overlay.querySelectorAll('input[name=set]').forEach(r => r.addEventListener('change', () => { $('#code-wrap').hidden = r.value !== 'real' || !r.checked; }));
   }
@@ -727,7 +728,21 @@
 
   // ---------- opstarten ----------
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('sw.js').catch(() => { /* geen offline-schil */ });
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js').then(reg => {
+      // Bij terugkomen in de app even kijken of er een nieuwe versie is.
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+    }).catch(() => { /* geen offline-schil */ });
+    // Nieuwe versie actief: herlaad, behalve midden in een vraag (de staat blijft bewaard).
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloaded) return;
+      const tryReload = () => {
+        if (['countdown', 'question', 'search'].includes(ui.screen)) { setTimeout(tryReload, 5000); return; }
+        reloaded = true; location.reload();
+      };
+      tryReload();
+    });
   }
   initMap();
   updateTop();
