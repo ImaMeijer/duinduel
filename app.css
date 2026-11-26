@@ -230,3 +230,34 @@ table.stops tr.is-done td { color: var(--ink-2); }
 
 .leaflet-control-attribution { font-size: 10px; }
 .leaflet-top { top: calc(var(--safe-t) + 56px); }
+
+/* Onze reis */
+.heart-marker { width: 22px; height: 22px; display: grid; place-items: center; filter: drop-shadow(0 1px 2px rgba(0,0,0,.35)); }
+.heart-marker svg { width: 20px; height: 20px; fill: #fff; stroke: var(--koraal); stroke-width: 2.2; }
+.heart-marker.seen svg { fill: var(--koraal); stroke: #fff; }
+.mem-teaser { margin-top: 8px; display: flex; gap: 6px; align-items: center; font-size: 14px; color: var(--koraal); }
+.mem-teaser svg { width: 16px; height: 16px; fill: var(--koraal); flex: none; }
+.letter {
+  background: #fffaf0; border-radius: var(--radius); padding: 22px 20px; box-shadow: 0 2px 0 var(--line);
+  font-family: Georgia, "Times New Roman", serif; font-size: 18px; line-height: 1.6; margin-bottom: 12px;
+}
+.letter h1 { font-size: 30px; margin: 4px 0 12px; color: var(--koraal); }
+.letter p { margin: 0 0 14px; }
+.letter-heart svg { width: 30px; height: 30px; fill: var(--koraal); }
+.journey { display: flex; gap: 10px; align-items: flex-start; }
+.journey svg { width: 20px; height: 20px; fill: var(--koraal); flex: none; margin-top: 2px; }
+.journey p { margin: 0; font-size: 15px; color: var(--ink-2); }
+.mem { text-align: center; padding-top: 18px; }
+.mem-when { margin-top: 26px; font-size: 15px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--koraal); }
+.mem h1 { font-size: 36px; margin: 4px 0 14px; }
+.mem-text { font-family: Georgia, "Times New Roman", serif; font-size: 20px; line-height: 1.55; margin: 0 auto; max-width: 30em; }
+.dots { display: flex; justify-content: center; gap: 6px; margin-top: 14px; flex-wrap: wrap; }
+.dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--sand-2); }
+.dots i.on { background: var(--koraal); opacity: .55; }
+.dots i.now { opacity: 1; transform: scale(1.35); }
+.tl-row { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; padding: 10px 2px; border-bottom: 1px solid var(--line); color: var(--ink-2); }
+.tl-row:last-child { border-bottom: 0; }
+.tl-row svg { width: 18px; height: 18px; fill: var(--sand-2); flex: none; }
+.tl-row.seen { color: var(--ink); }
+.tl-row.seen svg { fill: var(--koraal); }
+.tl-row b { display: block; font-size: 13px; color: var(--ink-2); font-weight: 700; }

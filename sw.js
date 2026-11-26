@@ -1,7 +1,7 @@
 // Offline-schil voor Duinduel. Verhoog CACHE bij elke release.
 // App-bestanden: eerst het netwerk (met korte time-out), anders de cache.
 // Zo komt een nieuwe versie direct door als er bereik is, en werkt de app offline toch.
-const CACHE = 'duinduel-v3';
+const CACHE = 'duinduel-v4';
 const TILES = 'duinduel-tiles';
 const SHELL = [
   './', 'index.html', 'app.css', 'app.js', 'route.js', 'questions.js', 'manifest.json', 'icon.svg', 'icon-180.png', 'icon-512.png',

@@ -3,7 +3,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 'v3';
+  const VERSION = 'v4';
   const R = window.ROUTE;
   const Q = window.QUIZ;
   const params = new URLSearchParams(location.search);
@@ -31,10 +31,12 @@
     return c;
   }
   // Projecteer een punt op een lijn: afstand langs de lijn en afstand tot de lijn.
-  function project(p, line, cum) {
+  // lo/hi beperken de zoektocht tot een stuk van de lijn (handig waar het pad langs zichzelf terugloopt).
+  function project(p, line, cum, lo = -Infinity, hi = Infinity) {
     const kx = Math.cos(toRad(p[0])) * 111320, ky = 110540;
     let best = { off: Infinity, along: 0 };
     for (let i = 1; i < line.length; i++) {
+      if (cum[i] < lo || cum[i - 1] > hi) continue;
       const a = line[i - 1], b = line[i];
       const ax = (a[1] - p[1]) * kx, ay = (a[0] - p[0]) * ky;
       const dx = (b[1] - a[1]) * kx, dy = (b[0] - a[0]) * ky;
@@ -42,7 +44,8 @@
       let t = L2 ? -(ax * dx + ay * dy) / L2 : 0;
       t = Math.max(0, Math.min(1, t));
       const off = Math.hypot(ax + t * dx, ay + t * dy);
-      if (off < best.off) best = { off, along: cum[i - 1] + t * (cum[i] - cum[i - 1]) };
+      // Bij een gelijke afstand (heen en terug over hetzelfde pad) wint het eerdere stuk.
+      if (off < best.off - 0.5) best = { off, along: cum[i - 1] + t * (cum[i] - cum[i - 1]) };
     }
     return best;
   }
@@ -65,6 +68,7 @@
     locate: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg>',
     list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4" cy="6" r="1.4" fill="currentColor"/><circle cx="4" cy="12" r="1.4" fill="currentColor"/><circle cx="4" cy="18" r="1.4" fill="currentColor"/></svg>',
     menu: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>',
+    heart: '<svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.6-9.4A5.4 5.4 0 0 1 12 5.9a5.4 5.4 0 0 1 9.6 5.7C19.5 16.4 12 21 12 21z"/></svg>',
     logo: '<svg viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#2f6690"/><circle cx="46" cy="18" r="7" fill="#f2c14e"/><path d="M0 44 C14 28 24 30 34 40 S52 36 64 30 V64 H0Z" fill="#e9d8a6"/><path d="M0 52 C16 42 30 46 40 52 S56 50 64 46 V64 H0Z" fill="#4e7a3a"/></svg>'
   };
   const SHAPES = [
@@ -84,18 +88,18 @@
     return {
       started: false, me: '', other: '', set: Q.real ? 'real' : 'mock', code: '', sim: params.has('sim'),
       stop: 0, qi: 0, answers: {}, total: 0, streak: 0, live: null,
-      opp: null, phase: 'heen', simAlong: 0
+      opp: null, phase: 'heen', simAlong: 0, letterSeen: false, seen: [], navAlong: 0
     };
   }
   function load() { try { return JSON.parse(localStorage.getItem(STORE)); } catch (e) { return null; } }
   function save() { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) { /* privévenster */ } }
   let S = Object.assign(fresh(), load() || {});
   let SET = null;                       // actieve vragenset (mock of ontsleuteld)
+  let STORY = null;                     // brief en herinneringen (alleen met startcode)
   const ui = { screen: null, follow: true, pos: null, acc: null, gpsMsg: '', simTimer: null, qTimer: null };
 
   // ---------- vragen ----------
-  async function decryptReal(code) {
-    const enc = Q.real;
+  async function decryptBlob(enc, code) {
     const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
     const te = new TextEncoder();
     const base = await crypto.subtle.importKey('raw', te.encode(code.trim().toUpperCase()), 'PBKDF2', false, ['deriveKey']);
@@ -108,10 +112,13 @@
   async function loadSet() {
     if (S.set === 'real') {
       if (!Q.real) throw new Error('De echte vragen staan nog niet in de app.');
-      SET = await decryptReal(S.code);
+      SET = await decryptBlob(Q.real, S.code);
+      STORY = Q.story ? await decryptBlob(Q.story, S.code).catch(() => null) : null;
     } else {
       SET = Q.mock;
+      STORY = null;
     }
+    drawMemories();
   }
   function questionsFor(stopIdx) {
     const st = STOPS[stopIdx];
@@ -176,6 +183,36 @@
     terugLine.setStyle({ dashArray: home ? null : '2 9', weight: home ? 5 : 4, color: home ? '#2f6690' : '#8a4b2a' });
   }
 
+  // ---------- onze reis: herinneringen op de kaart ----------
+  let memMarkers = [];
+  const memSeen = i => S.seen.includes(i);
+  function memIcon(i) {
+    return L.divIcon({ className: '', html: `<div class="heart-marker ${memSeen(i) ? 'seen' : ''}">${ICON.heart}</div>`, iconSize: [22, 22], iconAnchor: [11, 11] });
+  }
+  function drawMemories() {
+    if (!map) return;
+    memMarkers.forEach(m => m.remove()); memMarkers = [];
+    if (!STORY) return;
+    STORY.memories.forEach((m, i) => {
+      if (m.finale) { memMarkers.push(null); return; }
+      const p = pointAt(HEEN, HEEN_CUM, m.along);
+      const mk = L.marker(p, { icon: memIcon(i), keyboard: false, zIndexOffset: -100 }).addTo(map);
+      mk.on('click', () => { if (memSeen(i)) renderMemory(i, closeOverlay, 'Terug naar kaart'); else toast('Deze herinnering kom je onderweg tegen.'); });
+      memMarkers.push(mk);
+    });
+  }
+  function refreshMemMarkers() { memMarkers.forEach((mk, i) => { if (mk) mk.setIcon(memIcon(i)); }); }
+  function markSeen(i) { if (!memSeen(i)) { S.seen.push(i); save(); refreshMemMarkers(); } }
+  // Herinneringen die je onderweg passeert (op GPS) of die nog openstaan voor een stop.
+  function dueMemories(uptoAlong, includeFinale) {
+    if (!STORY) return [];
+    return STORY.memories.map((m, i) => i).filter(i => !memSeen(i) && (STORY.memories[i].finale ? includeFinale : STORY.memories[i].along <= uptoAlong));
+  }
+  function runSteps(steps, done) {
+    const next = () => { const f = steps.shift(); if (f) f(next); else done(); };
+    next();
+  }
+
   // ---------- positie ----------
   function setPos(lat, lon, acc) {
     const first = !ui.pos;
@@ -220,6 +257,18 @@
   }
 
   // ---------- onderpaneel ----------
+  // Positie op de heenweg, alleen gezocht tussen de vorige en de volgende stop.
+  // Daarbinnen eerst rond de afstand die we al gelopen hebben (S.navAlong), want bij stop 7
+  // loopt het pad heen en terug over hetzelfde spoor.
+  function heenProj(p) {
+    const i = Math.min(S.stop, STOPS.length - 1);
+    const sLo = i > 0 ? STOPS[i - 1].along - 30 : -Infinity, sHi = STOPS[i].along + 30;
+    const base = Math.max(S.navAlong || 0, i > 0 ? STOPS[i - 1].along : 0);
+    let pr = project(p, HEEN, HEEN_CUM, Math.max(sLo, base - 25), Math.min(sHi, base + 300));
+    if (pr.off > OFFROUTE_M) pr = project(p, HEEN, HEEN_CUM, sLo, sHi);
+    if (pr.off < 40 && pr.along > (S.navAlong || 0)) S.navAlong = pr.along;
+    return pr;
+  }
   function navInfo() {
     if (!ui.pos) return null;
     if (S.phase === 'terug') {
@@ -228,7 +277,7 @@
       return { left, off: pr.off, here: false };
     }
     const st = STOPS[S.stop];
-    const pr = project(ui.pos, HEEN, HEEN_CUM);
+    const pr = heenProj(ui.pos);
     const straight = dist(ui.pos, [st.lat, st.lon]);
     const radius = ARRIVE_M + Math.min(ui.acc || 0, 40) * 0.5;
     const left = pr.off < OFFROUTE_M ? Math.max(st.along - pr.along, straight) : straight;
@@ -247,11 +296,12 @@
       sheet.innerHTML = `
         <div class="next">
           <div class="badge ${home || st.finale ? 'finale' : ''}">${home ? '&#8962;' : (st.finale ? ICON.cup : st.n)}</div>
-          <div class="txt"><b>${home ? 'Terug naar huis' : esc(st.name)}</b><small>${home ? 'Over het fietspad terug naar het Buitencentrum.' : esc(st.hint)}</small></div>
+          <div class="txt"><b>${home ? (STORY ? 'Op naar de volgende jaren' : 'Terug naar huis') : esc(st.name)}</b><small>${home ? 'Over het fietspad terug naar het huisje.' : esc(st.hint)}</small></div>
           <div class="dist" id="nav-dist">…<small>${home ? 'naar huis' : 'tot de stop'}</small></div>
         </div>
         <div class="warn" id="nav-warn" hidden></div>
         <div class="status" id="nav-status" hidden></div>
+        <div class="mem-teaser" id="nav-mem" hidden></div>
         <div class="row">
           ${home ? `<button class="btn" data-act="score">Eindstand</button>` : `<button class="btn" id="arrive" data-act="arrive">We zijn er</button>`}
           <button class="icon-btn" data-act="center" aria-label="Centreer op mij">${ICON.locate}</button>
@@ -272,6 +322,26 @@
       if (here && updateSheet.lastHere !== S.stop) { updateSheet.lastHere = S.stop; vibrate([120, 60, 120]); toast(`Stop ${st.n} bereikt: ${st.name}`); }
     }
     if (home && info && info.left < 40 && !S.homeToasted) { S.homeToasted = true; save(); toast('Thuis! Lekker gelopen.'); }
+    // Onze reis: herinneringen die je onderweg passeert, en een vooruitblik op de volgende.
+    const mt = $('#nav-mem');
+    if (STORY && !home && ui.pos) {
+      const pr = heenProj(ui.pos);
+      if (pr.off < OFFROUTE_M) {
+        const prog = Math.max(pr.along, S.navAlong || 0);
+        const due = dueMemories(prog + 20, false);
+        if (due.length && S.letterSeen) {
+          vibrate([80, 60, 80]);
+          if (ui.simTimer) simToggle();
+          runSteps(due.map(i => next => renderMemory(i, next)), closeOverlay);
+          return;
+        }
+        const nx = STORY.memories.findIndex((m, i) => !memSeen(i) && !m.finale);
+        if (nx >= 0 && S.letterSeen) {
+          mt.hidden = false;
+          mt.innerHTML = `${ICON.heart}<span>Onze reis: <b>${esc(STORY.memories[nx].when)}</b> over ${fmtDist(Math.max(0, STORY.memories[nx].along - prog))}</span>`;
+        } else mt.hidden = true;
+      } else mt.hidden = true;
+    } else if (mt) mt.hidden = true;
   }
 
   // ---------- schermen ----------
@@ -604,6 +674,11 @@
   function renderMenu() {
     show('menu', `
       <h2>Menu</h2>
+      ${STORY ? `<div class="card">
+        <h3>Onze reis</h3>
+        <p class="hint" style="margin-top:0">${S.seen.length} van ${STORY.memories.length} herinneringen onderweg tegengekomen.</p>
+        <div class="row" style="margin-top:0"><button class="btn" data-act="timeline">Herinneringen</button>${S.letterSeen ? '<button class="btn" data-act="letter">De brief</button>' : ''}</div>
+      </div>` : ''}
       <div class="card">
         <h3>Kaart offline</h3>
         <p class="hint" style="margin-top:0">Zet thuis op wifi de kaart van het gebied klaar. De route, stops en je positie werken ook zonder kaart.</p>
@@ -629,7 +704,76 @@
       if (!confirm(`Volgens de GPS zijn jullie nog ${far} van de stop. Toch openen?`)) return;
     }
     if (ui.simTimer) simToggle();
-    renderIntro();
+    const st = STOPS[S.stop];
+    const steps = [];
+    if (STORY && !S.letterSeen) steps.push(next => renderLetter(next, 'Op naar de eerste vraag'));
+    if (STORY) dueMemories(st.along, st.finale).forEach(i => steps.push(next => renderMemory(i, next)));
+    runSteps(steps, renderIntro);
+  }
+
+  // ---------- onze reis: schermen ----------
+  function renderLetter(next, label) {
+    const L0 = STORY.letter;
+    S.letterSeen = true; save();
+    ui.next = next;
+    show('letter', `
+      <div class="letter">
+        <div class="letter-heart">${ICON.heart}</div>
+        <h1>${esc(L0.title)}</h1>
+        ${L0.paragraphs.map(p => `<p>${esc(p)}</p>`).join('')}
+      </div>
+      <div class="card journey">${ICON.heart}<p>${esc(L0.journey)}</p></div>
+      <div class="spacer"></div>
+      <div class="row"><button class="btn primary" data-act="story-next">${esc(label || 'Verder')}</button></div>
+    `);
+  }
+  function timelineDots(active) {
+    return `<div class="dots">${STORY.memories.map((m, i) => `<i class="${memSeen(i) ? 'on' : ''} ${i === active ? 'now' : ''}"></i>`).join('')}</div>`;
+  }
+  function renderMemory(i, next, label) {
+    const m = STORY.memories[i];
+    markSeen(i);
+    ui.next = next;
+    show('memory', `
+      <div class="mem">
+        <span class="chip">Onze reis · ${i + 1} van ${STORY.memories.length}</span>
+        ${timelineDots(i)}
+        ${m.finale && STORY.finaleIntro ? `<p class="lead" style="margin-top:18px">${esc(STORY.finaleIntro)}</p>` : ''}
+        <div class="mem-when">${esc(m.when)}</div>
+        <h1>${esc(m.title)}</h1>
+        <p class="mem-text">${esc(m.text)}</p>
+      </div>
+      <div class="spacer"></div>
+      <div class="row"><button class="btn primary" data-act="story-next">${esc(label || (m.finale ? 'Naar de finale' : 'Verder'))}</button></div>
+    `);
+    vibrate(60);
+  }
+  function renderTimeline() {
+    const rows = STORY.memories.map((m, i) => memSeen(i)
+      ? `<button class="tl-row seen" data-act="mem" data-i="${i}">${ICON.heart}<span><b>${esc(m.when)}</b>${esc(m.title)}</span></button>`
+      : `<div class="tl-row">${ICON.heart}<span><b>${esc(m.when)}</b>Nog niet bereikt</span></div>`).join('');
+    show('timeline', `
+      <h2>Onze reis</h2>
+      <p class="lead">${S.seen.length} van ${STORY.memories.length} herinneringen onderweg tegengekomen.</p>
+      <div class="card">${rows}</div>
+      <div class="row">${S.letterSeen ? '<button class="btn" data-act="letter">Lees de brief</button>' : ''}</div>
+      <div class="spacer"></div>
+      <div class="row"><button class="btn primary" data-act="close">Terug naar kaart</button></div>
+    `);
+  }
+  function renderHomeStory(next) {
+    ui.next = next;
+    show('memory', `
+      <div class="mem">
+        <span class="chip">Onze reis</span>
+        ${timelineDots(-1)}
+        <div class="mem-when">En nu?</div>
+        <h1>${esc(STORY.home.title)}</h1>
+        <p class="mem-text">${esc(STORY.home.text)}</p>
+      </div>
+      <div class="spacer"></div>
+      <div class="row"><button class="btn primary" data-act="story-next">Op naar huis</button></div>
+    `);
   }
 
   // Verder na herladen midden in een vraag.
@@ -708,7 +852,15 @@
         if (v === '' || isNaN(Number(v))) { toast('Vul de score van je tegenstander in.'); return; }
         S.opp = Number(v); save(); renderWinner(); break;
       }
-      case 'home': S.phase = 'terug'; S.simAlong = 0; save(); closeOverlay(); if (S.sim) startSim(); break;
+      case 'home': {
+        const go = () => { S.phase = 'terug'; S.simAlong = 0; save(); closeOverlay(); if (S.sim) startSim(); };
+        if (STORY) runSteps([next => renderHomeStory(next)], go); else go();
+        break;
+      }
+      case 'story-next': { const n = ui.next; ui.next = null; if (n) n(); else closeOverlay(); break; }
+      case 'letter': renderLetter(closeOverlay, 'Terug naar kaart'); break;
+      case 'timeline': renderTimeline(); break;
+      case 'mem': renderMemory(Number(b.dataset.i), renderTimeline, 'Terug naar onze reis'); break;
       case 'score': S.opp != null ? renderWinner() : renderFinal(); break;
       case 'prefetch': localStorage.removeItem('duinduel-tiles-done'); prefetchTiles(false); break;
       case 'settings': renderStart(); break;
@@ -717,6 +869,7 @@
           const keep = { me: S.me, other: S.other, set: S.set, code: S.code, sim: S.sim };
           if (ui.simTimer) simToggle();
           S = Object.assign(fresh(), keep); save();
+          refreshMemMarkers();
           updateSheet.lastHere = null;
           renderStart();
         }
@@ -738,7 +891,7 @@
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!hadController || reloaded) return;
       const tryReload = () => {
-        if (['countdown', 'question', 'search'].includes(ui.screen)) { setTimeout(tryReload, 5000); return; }
+        if (['countdown', 'question', 'search', 'letter', 'memory'].includes(ui.screen)) { setTimeout(tryReload, 5000); return; }
         reloaded = true; location.reload();
       };
       tryReload();
